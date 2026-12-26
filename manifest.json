@@ -1,0 +1,19 @@
+{
+  "name": "بھٹہ منیجر - اینٹوں کے بھٹے کا مکمل حساب",
+  "short_name": "بھٹہ منیجر",
+  "description": "اینٹوں کے بھٹے کی پیداوار، فروخت، کھاتہ، مزدور تنخواہ اور اخراجات کا آسان اردو نظام",
+  "start_url": "./index.php",
+  "display": "standalone",
+  "background_color": "#FAF6F0",
+  "theme_color": "#B4431E",
+  "dir": "rtl",
+  "lang": "ur",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
