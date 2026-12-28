@@ -40,12 +40,27 @@ html, body {
 .num, input[type="number"], input[type="date"], input[type="tel"] {
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   line-height: 1.4;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+input[type="tel"] {
+  text-align: right;
 }
 
 .num {
   direction: ltr;
+  unicode-bidi: isolate;
   display: inline-block;
   font-weight: 700;
+}
+
+td.num,
+th.num {
+  display: table-cell;
+  direction: ltr;
+  text-align: right;
+  white-space: nowrap;
 }
 
 /* App Shell */
@@ -441,15 +456,15 @@ html, body {
 
 .form-control {
   width: 100%;
-  min-height: 46px;
-  padding: 8px 12px;
+  min-height: 58px;
+  padding: 10px 14px;
   border-radius: 12px;
   border: 1.5px solid var(--border);
   background: var(--surface);
   color: var(--text);
   font-family: inherit;
-  font-size: 15px;
-  line-height: 1.8;
+  font-size: 16px;
+  line-height: 2.0;
 }
 
 .form-control:focus {
@@ -710,8 +725,9 @@ html, body {
   html, body {
     background: #fff !important;
     color: #000 !important;
-    font-size: 11px !important;
-    line-height: 1.45 !important;
+    font-family: 'Noto Naskh Arabic', Tahoma, 'Segoe UI', sans-serif !important;
+    font-size: 11.5px !important;
+    line-height: 1.65 !important;
   }
 
   .top-header,
@@ -719,6 +735,8 @@ html, body {
   .bottom-nav,
   .no-print,
   .pin-screen,
+  .section-title,
+  .sub-tabs,
   body:has(.modal-backdrop.open) .app-shell,
   body.modal-is-open .app-shell {
     display: none !important;
@@ -851,6 +869,144 @@ html, body {
   .modal-head {
     display: none !important;
   }
+
+  /* Excel-style 1-Page End-of-Day Sheet */
+  .eod-sheet {
+    font-family: 'Noto Naskh Arabic', Tahoma, sans-serif !important;
+    font-size: 10.5px !important;
+    line-height: 1.35 !important;
+  }
+
+  .eod-sheet .eod-sec-title {
+    margin: 5px 0 0 !important;
+    padding: 2px 6px !important;
+    font-size: 10.5px !important;
+    background: #D1D5DB !important;
+    color: #000 !important;
+    border: 1px solid #4B5563 !important;
+    border-bottom: none !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .eod-sheet .khata-table-wrap {
+    margin: 0 0 4px 0 !important;
+  }
+
+  .eod-sheet .khata-table th,
+  .eod-sheet .khata-table td {
+    padding: 2px 5px !important;
+    font-size: 10px !important;
+    line-height: 1.35 !important;
+  }
+
+  .eod-sheet .khata-table tfoot td {
+    background: #F3F4F6 !important;
+    border-top: 1.5px solid #000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* 80mm Thermal POS Printer Variant */
+  body.print-thermal,
+  body.print-thermal .content,
+  body.print-thermal .modal-sheet,
+  body.print-thermal .print-report-area {
+    width: 72mm !important;
+    max-width: 72mm !important;
+    margin: 0 auto !important;
+    padding: 1.5mm !important;
+    font-family: 'Noto Naskh Arabic', Tahoma, 'Segoe UI', sans-serif !important;
+    font-size: 11px !important;
+    line-height: 1.5 !important;
+    color: #000 !important;
+    background: #fff !important;
+    overflow: visible !important;
+  }
+
+  body.print-thermal * {
+    color: #000 !important;
+  }
+
+  body.print-thermal .num {
+    line-height: 1.3 !important;
+  }
+
+  body.print-thermal .receipt-paper {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    border: 1px dashed #000 !important;
+    padding: 2.5mm !important;
+    box-sizing: border-box !important;
+  }
+
+  body.print-thermal .receipt-row .num {
+    font-size: 11.5px !important;
+  }
+
+  body.print-thermal .receipt-header {
+    border-bottom: 1px dashed #000 !important;
+    padding-bottom: 4px !important;
+    margin-bottom: 6px !important;
+    text-align: center !important;
+    display: block !important;
+  }
+
+  body.print-thermal .receipt-header > div {
+    text-align: center !important;
+    font-size: 11px !important;
+  }
+
+  body.print-thermal .receipt-header > div:first-child > div:first-child,
+  body.print-thermal .receipt-header > div:first-child {
+    font-size: 14px !important;
+  }
+
+  body.print-thermal .grid-2,
+  body.print-thermal .grid-3 {
+    grid-template-columns: 1fr !important;
+    gap: 4px !important;
+    margin: 5px 0 !important;
+  }
+
+  body.print-thermal .grid-2 > div {
+    padding: 3px 5px !important;
+    border: 1px dashed #000 !important;
+    border-radius: 0 !important;
+    background: #fff !important;
+  }
+
+  body.print-thermal .receipt-row {
+    font-size: 10.5px !important;
+    padding: 2px 0 !important;
+    border-bottom: 1px dotted #000 !important;
+  }
+
+  body.print-thermal .receipt-row.total {
+    font-size: 12px !important;
+    border-top: 1px solid #000 !important;
+  }
+
+  body.print-thermal .khata-table {
+    font-size: 9.5px !important;
+  }
+
+  body.print-thermal .khata-table th,
+  body.print-thermal .khata-table td {
+    padding: 2px 3px !important;
+    border: 1px solid #000 !important;
+  }
+
+  body.print-thermal .receipt-sign {
+    margin-top: 12px !important;
+    font-size: 9.5px !important;
+  }
+
+  body.print-thermal .receipt-sign span {
+    min-width: 75px !important;
+    border-top: 1px dashed #000 !important;
+  }
 }
 
 /* PIN Login Screen */
@@ -961,4 +1117,121 @@ html, body {
 .pin-hint {
   font-size: 12px;
   color: var(--muted);
+}
+
+/* Loading Animations */
+.top-loader {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 999;
+  background: transparent;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.top-loader.active {
+  opacity: 1;
+}
+
+.top-loader.active::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, #FDE68A, #FFFFFF, #FDE68A, transparent);
+  animation: topSlide 1s infinite ease-in-out;
+}
+
+@keyframes topSlide {
+  0% { left: -45%; }
+  100% { left: 100%; }
+}
+
+.skeleton-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+@media (min-width: 768px) {
+  .skeleton-grid { grid-template-columns: repeat(4, 1fr); }
+}
+
+.skeleton-card {
+  height: 82px;
+  border-radius: var(--radius);
+  background: linear-gradient(90deg, #EFE8DF 25%, #FAF6F0 50%, #EFE8DF 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.3s infinite linear;
+  border: 1px solid var(--border);
+}
+
+.skeleton-row {
+  height: 68px;
+  border-radius: 14px;
+  background: linear-gradient(90deg, #EFE8DF 25%, #FAF6F0 50%, #EFE8DF 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.3s infinite linear;
+  border: 1px solid var(--border);
+}
+
+@keyframes shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.spinner-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px 16px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.spinner {
+  width: 34px;
+  height: 34px;
+  border: 3px solid var(--primary-soft);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spin 0.75s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.fade-in {
+  animation: fadeInUp 0.22s ease-out;
+}
+
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.eod-sec-title {
+  font-weight: 700;
+  margin: 14px 0 6px;
+}
+
+.khata-table tfoot td {
+  background: var(--surface-alt);
+  font-weight: 700;
+  border-top: 2px solid var(--border);
 }

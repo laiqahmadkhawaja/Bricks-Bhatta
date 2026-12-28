@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bhatta-manager-v9';
+const CACHE_NAME = 'bhatta-manager-v28';
 const ASSETS = [
   './index.php',
   './style.css',

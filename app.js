@@ -11,21 +11,65 @@ const fmtNum = (n) => Number(n || 0).toLocaleString('en-US');
 const fmtRs = (n) => 'Rs ' + Math.round(Number(n || 0)).toLocaleString('en-US');
 const todayStr = () => new Date().toISOString().slice(0, 10);
 
+let activeRequests = 0;
+
+function setLoader(on) {
+  activeRequests = Math.max(0, activeRequests + (on ? 1 : -1));
+  const bar = document.getElementById('top-loader');
+  if (bar) bar.classList.toggle('active', activeRequests > 0);
+}
+
+function printThermal() {
+  document.body.classList.add('print-thermal');
+  const cleanup = () => {
+    document.body.classList.remove('print-thermal');
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+  window.print();
+  setTimeout(cleanup, 1500);
+}
+
+function renderSkeleton() {
+  return `
+    <div class="skeleton-wrap">
+      <div class="skeleton-grid">
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+        <div class="skeleton-card"></div>
+      </div>
+      <div class="skeleton-row"></div>
+      <div class="skeleton-row"></div>
+      <div class="skeleton-row"></div>
+    </div>
+  `;
+}
+
+function renderSpinner(text = 'لوڈ ہو رہا ہے...') {
+  return `<div class="spinner-wrap"><div class="spinner"></div><div>${text}</div></div>`;
+}
+
 async function api(action, data = null, params = '') {
   const opts = data
     ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
     : { method: 'GET' };
   const url = `api.php?action=${encodeURIComponent(action)}${params ? '&' + params : ''}`;
-  const res = await fetch(url, opts);
-  const json = await res.json();
-  if (res.status === 401 && json.auth_required) {
-    showPinScreen();
-    throw new Error(json.error || 'پن کوڈ درج کریں');
+  setLoader(true);
+  try {
+    const res = await fetch(url, opts);
+    const json = await res.json();
+    if (res.status === 401 && json.auth_required) {
+      showPinScreen();
+      throw new Error(json.error || 'پن کوڈ درج کریں');
+    }
+    if (!json.ok) {
+      throw new Error(json.error || 'خرابی پیش آ گئی');
+    }
+    return json;
+  } finally {
+    setLoader(false);
   }
-  if (!json.ok) {
-    throw new Error(json.error || 'خرابی پیش آ گئی');
-  }
-  return json;
 }
 
 function showToast(msg, type = 'success') {
@@ -36,28 +80,51 @@ function showToast(msg, type = 'success') {
   el._t = setTimeout(() => { el.className = 'toast'; }, 3200);
 }
 
-function switchTab(tab) {
-  state.tab = tab;
+function syncUrl(paramsObj, push = false) {
+  const url = new URL(window.location.href);
+  url.search = '';
+  Object.entries(paramsObj).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== '') {
+      url.searchParams.set(k, v);
+    }
+  });
+  if (push) {
+    history.pushState(null, '', url.toString());
+  } else {
+    history.replaceState(null, '', url.toString());
+  }
+}
+
+function setActiveNav(tab) {
   document.querySelectorAll('.nav-item').forEach((b) => {
     b.classList.toggle('active', b.dataset.tab === tab);
   });
+}
+
+function switchTab(tab, push = true) {
+  state.tab = tab;
+  setActiveNav(tab);
+  const sub = state.subTab[tab] || '';
+  syncUrl(sub ? { tab, sub } : { tab }, push);
   loadCurrentTab();
 }
 
 function switchSubTab(section, sub) {
   state.subTab[section] = sub;
+  syncUrl({ tab: section, sub }, false);
   renderCurrentTab();
 }
 
 async function loadCurrentTab() {
   const content = document.getElementById('app-content');
+  content.innerHTML = renderSkeleton();
   try {
     if (state.tab === 'dashboard') {
       state.cache.dashboard = await api('dashboard');
       const s = state.cache.dashboard.settings;
       if (s) {
         document.getElementById('hdr-kiln-name').textContent = s.kiln_name;
-        document.getElementById('hdr-owner-name').textContent = s.owner_name + (s.phone ? ' • ' + s.phone : '');
+        document.getElementById('hdr-owner-name').innerHTML = `${s.owner_name}${s.phone ? ' • <span class="num" dir="ltr">' + s.phone + '</span>' : ''}`;
       }
     } else if (state.tab === 'sales') {
       state.cache.sales = await api('sales');
@@ -88,11 +155,13 @@ async function loadCurrentTab() {
 
 function renderCurrentTab() {
   const el = document.getElementById('app-content');
-  if (state.tab === 'dashboard') el.innerHTML = renderDashboard();
-  else if (state.tab === 'sales') el.innerHTML = renderSales();
-  else if (state.tab === 'production') el.innerHTML = renderProduction();
-  else if (state.tab === 'workers') el.innerHTML = renderWorkers();
-  else if (state.tab === 'accounts') el.innerHTML = renderAccounts();
+  let html = '';
+  if (state.tab === 'dashboard') html = renderDashboard();
+  else if (state.tab === 'sales') html = renderSales();
+  else if (state.tab === 'production') html = renderProduction();
+  else if (state.tab === 'workers') html = renderWorkers();
+  else if (state.tab === 'accounts') html = renderAccounts();
+  el.innerHTML = `<div class="fade-in">${html}</div>`;
 }
 
 function renderDashboard() {
@@ -252,6 +321,7 @@ function renderSales() {
             </div>
             <div class="action-row">
               <button class="btn btn-sm btn-outline" onclick="openReceipt('return', ${ret.id}, 'receipt')">🧾 واپسی رسید</button>
+              <button class="btn btn-sm btn-outline" onclick="openModal('edit_return', ${ret.id})">✏️ ترمیم</button>
               <button class="btn btn-sm btn-outline" style="color:var(--red)" onclick="deleteEntry('delete_return', ${ret.id}, 'کیا آپ یہ واپسی حذف کرنا چاہتے ہیں؟')">🗑️ حذف</button>
             </div>
           </div>
@@ -267,7 +337,7 @@ function renderSales() {
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
               <div class="list-main">
                 <div class="list-title">${c.name}</div>
-                <div class="list-sub">${c.phone || ''} ${c.address ? '• ' + c.address : ''}</div>
+                <div class="list-sub">${c.phone ? '<span class="num" dir="ltr">' + c.phone + '</span>' : ''} ${c.address ? '• ' + c.address : ''}</div>
               </div>
               <div class="list-right">
                 <div class="num" style="color:${Number(c.balance) > 0 ? 'var(--red)' : 'var(--green)'}">${fmtRs(c.balance)}</div>
@@ -277,6 +347,7 @@ function renderSales() {
             <div class="action-row">
               <button class="btn btn-sm btn-primary" onclick="openKhata('customer', ${c.id})">📒 پورا کھاتہ دیکھیں</button>
               ${Number(c.balance) > 0 ? `<button class="btn btn-sm btn-blue" onclick="openModal('payment', ${c.id})">💰 رقم وصولی</button>` : ''}
+              <button class="btn btn-sm btn-outline" onclick="openModal('adjust', {type:'customer', id:${c.id}})">⚖️ ایڈجسٹ</button>
               <button class="btn btn-sm btn-outline" onclick="openModal('edit_customer', ${c.id})">✏️ ترمیم</button>
               <button class="btn btn-sm btn-outline" style="color:var(--red)" onclick="deleteEntry('delete_customer', ${c.id}, 'کیا آپ اس گاہک کو حذف کرنا چاہتے ہیں؟')">🗑️</button>
             </div>
@@ -312,10 +383,8 @@ function renderProduction() {
               </div>
             </div>
             <div class="list-right">
-              ${s.grade_key !== 'kachi' ? `
-                <div class="num" style="font-size:14px">${fmtRs(s.default_rate_per_1000)} / ہزار</div>
-                <button class="btn btn-sm btn-outline" style="margin-top:4px" onclick="openModal('rate', '${s.grade_key}')">ریٹ بدلیں</button>
-              ` : '<span class="badge badge-amber">کچا مال</span>'}
+              ${Number(s.default_rate_per_1000) > 0 ? `<div class="num" style="font-size:14px">${fmtRs(s.default_rate_per_1000)} / ہزار</div>` : (s.grade_key === 'kachi' ? '<span class="badge badge-amber">کچا مال</span>' : '<div class="num" style="font-size:14px">Rs 0 / ہزار</div>')}
+              <button class="btn btn-sm btn-outline" style="margin-top:4px" onclick="openModal('rate', '${s.grade_key}')">اسٹاک / ریٹ</button>
             </div>
           </div>
         `).join('')}
@@ -330,7 +399,10 @@ function renderProduction() {
             </div>
             <div class="list-right">
               <div class="num" style="color:var(--primary)">+${fmtNum(l.quantity)}</div>
-              <button class="btn btn-sm btn-outline" style="color:var(--red);margin-top:4px" onclick="deleteEntry('delete_production', ${l.id}, 'کیا آپ یہ پیداوار ریکارڈ حذف کرنا چاہتے ہیں؟')">🗑️</button>
+              <div style="display:flex;gap:4px;justify-content:flex-end;margin-top:4px">
+                <button class="btn btn-sm btn-outline" onclick="openModal('edit_production', ${l.id})">✏️</button>
+                <button class="btn btn-sm btn-outline" style="color:var(--red)" onclick="deleteEntry('delete_production', ${l.id}, 'کیا آپ یہ پیداوار ریکارڈ حذف کرنا چاہتے ہیں؟')">🗑️</button>
+              </div>
             </div>
           </div>
         `).join('') : '<div class="empty-state">کوئی ریکارڈ نہیں</div>'}
@@ -383,6 +455,7 @@ function renderWorkers() {
                 <button class="btn btn-sm btn-amber" onclick="openModal('worker_tx', {id:${w.id}, type:'peshgi'})">پیشگی دیں</button>
                 <button class="btn btn-sm btn-outline" onclick="openModal('worker_tx', {id:${w.id}, type:'work'})">کام / تنخواہ</button>
                 <button class="btn btn-sm btn-green" onclick="openModal('worker_tx', {id:${w.id}, type:'salary_paid'})">ادائیگی</button>
+                <button class="btn btn-sm btn-outline" onclick="openModal('adjust', {type:'worker', id:${w.id}})">⚖️ ایڈجسٹ</button>
                 <button class="btn btn-sm btn-outline" onclick="openModal('edit_worker', ${w.id})">✏️</button>
                 <button class="btn btn-sm btn-outline" style="color:var(--red)" onclick="deleteEntry('delete_worker', ${w.id}, 'کیا آپ اس مزدور کو حذف کرنا چاہتے ہیں؟')">🗑️</button>
               </div>
@@ -402,6 +475,7 @@ function renderWorkers() {
               <div class="num" style="color:${t.tx_type === 'work' ? 'var(--green)' : 'var(--red)'}">${fmtRs(t.amount)}</div>
               <div style="display:flex;gap:4px;justify-content:flex-end;margin-top:4px">
                 ${t.tx_type !== 'work' ? `<button class="btn btn-sm btn-outline" onclick="openReceipt('worker_tx', ${t.id}, 'receipt')">🧾</button>` : ''}
+                <button class="btn btn-sm btn-outline" onclick="openModal('edit_worker_tx', ${t.id})">✏️</button>
                 <button class="btn btn-sm btn-outline" style="color:var(--red)" onclick="deleteEntry('delete_worker_tx', ${t.id}, 'کیا آپ یہ اندراج حذف کرنا چاہتے ہیں؟')">🗑️</button>
               </div>
             </div>
@@ -452,6 +526,8 @@ function renderAccounts() {
             <div class="list-right">
               <div class="num" style="font-size:17px;color:${Number(a.balance) >= 0 ? 'var(--green)' : 'var(--red)'}">${fmtRs(a.balance)}</div>
               <div style="display:flex;gap:4px;justify-content:flex-end;margin-top:4px">
+                <button class="btn btn-sm btn-primary" onclick="openKhata('account', ${a.id})">📒 کھاتہ</button>
+                <button class="btn btn-sm btn-outline" onclick="openModal('adjust', {type:'account', id:${a.id}})">⚖️ ایڈجسٹ</button>
                 <button class="btn btn-sm btn-outline" onclick="openModal('edit_account', ${a.id})">✏️</button>
                 <button class="btn btn-sm btn-outline" style="color:var(--red)" onclick="deleteEntry('delete_account', ${a.id}, 'کیا آپ یہ اکاؤنٹ حذف کرنا چاہتے ہیں؟')">🗑️</button>
               </div>
@@ -469,7 +545,10 @@ function renderAccounts() {
             </div>
             <div class="list-right">
               <div class="num" style="color:${t.tx_type === 'in' ? 'var(--green)' : 'var(--red)'}">${t.tx_type === 'in' ? '+' : '-'}${fmtRs(t.amount)}</div>
-              <button class="btn btn-sm btn-outline" style="color:var(--red);margin-top:4px" onclick="deleteEntry('delete_account_tx', ${t.id}, 'کیا آپ یہ اکاؤنٹ اندراج حذف کرنا چاہتے ہیں؟')">🗑️</button>
+              <div style="display:flex;gap:4px;justify-content:flex-end;margin-top:4px">
+                <button class="btn btn-sm btn-outline" onclick="openModal('edit_account_tx', ${t.id})">✏️</button>
+                <button class="btn btn-sm btn-outline" style="color:var(--red)" onclick="deleteEntry('delete_account_tx', ${t.id}, 'کیا آپ یہ اکاؤنٹ اندراج حذف کرنا چاہتے ہیں؟')">🗑️</button>
+              </div>
             </div>
           </div>
         `).join('') : '<div class="empty-state">ابھی کوئی اکاؤنٹ ٹرانزیکشن نہیں</div>'}
@@ -532,6 +611,7 @@ function renderReportsView(rep) {
         <button class="btn btn-sm btn-outline" onclick="setQuickReport('month')">اس ماہ</button>
         <button class="btn btn-sm btn-amber" onclick="openDailyReport()">📅 دن کے آخر کی مکمل رپورٹ</button>
         <button class="btn btn-sm btn-green" onclick="window.print()">🖨️ پرنٹ / PDF</button>
+        <button class="btn btn-sm btn-outline" onclick="printThermal()">🧾 تھرمل (80mm)</button>
       </div>
     </div>
 
@@ -600,21 +680,31 @@ function renderReportsView(rep) {
 }
 
 async function loadReportRange() {
-  state.reportRange.from = document.getElementById('rep-from').value;
-  state.reportRange.to = document.getElementById('rep-to').value;
-  state.cache.reports = await api('reports', null, `from=${state.reportRange.from}&to=${state.reportRange.to}`);
-  renderCurrentTab();
+  const fromEl = document.getElementById('rep-from');
+  const toEl = document.getElementById('rep-to');
+  if (fromEl && toEl) {
+    state.reportRange.from = fromEl.value;
+    state.reportRange.to = toEl.value;
+  }
+  const area = document.querySelector('.print-report-area');
+  if (area) area.innerHTML = renderSpinner('رپورٹ لوڈ ہو رہی ہے...');
+  try {
+    state.cache.reports = await api('reports', null, `from=${state.reportRange.from}&to=${state.reportRange.to}`);
+    renderCurrentTab();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
 }
 
 function setQuickReport(kind) {
   const t = todayStr();
-  if (kind === 'today') {
-    state.reportRange.from = t;
-    state.reportRange.to = t;
-  } else {
-    state.reportRange.from = t.slice(0, 8) + '01';
-    state.reportRange.to = t;
-  }
+  const fromVal = kind === 'today' ? t : (t.slice(0, 8) + '01');
+  state.reportRange.from = fromVal;
+  state.reportRange.to = t;
+  const fromEl = document.getElementById('rep-from');
+  const toEl = document.getElementById('rep-to');
+  if (fromEl) fromEl.value = fromVal;
+  if (toEl) toEl.value = t;
   loadReportRange();
 }
 
@@ -623,6 +713,10 @@ async function openKhata(kind, id) {
   const bd = document.getElementById('modal-backdrop');
   const title = document.getElementById('modal-title');
   const body = document.getElementById('modal-body');
+  title.textContent = '📒 کھاتہ لوڈ ہو رہا ہے...';
+  body.innerHTML = renderSpinner('کھاتہ تفصیل لوڈ ہو رہی ہے...');
+  bd.classList.add('open');
+  document.body.classList.add('modal-is-open');
 
   try {
     if (kind === 'customer') {
@@ -632,7 +726,7 @@ async function openKhata(kind, id) {
       body.innerHTML = `
         <div class="receipt-header">
           <div style="font-weight:700;font-size:17px">${d.settings.kiln_name}</div>
-          <div style="font-size:13px;color:var(--muted)">گاہک کھاتہ تفصیل: <b>${c.name}</b> ${c.phone ? '(' + c.phone + ')' : ''}</div>
+          <div style="font-size:13px;color:var(--muted)">گاہک کھاتہ تفصیل: <b>${c.name}</b> ${c.phone ? '(<span class="num" dir="ltr">' + c.phone + '</span>)' : ''}</div>
         </div>
         <div class="grid-3" style="grid-template-columns:repeat(3,1fr);margin-bottom:10px">
           <div class="card" style="padding:8px;text-align:center"><div class="stat-label">کل خریداری</div><div class="num">${fmtRs(d.totals.debit)}</div></div>
@@ -660,6 +754,43 @@ async function openKhata(kind, id) {
         <div class="action-row no-print" style="margin-top:12px">
           <button class="btn btn-primary" onclick="window.print()">🖨️ پرنٹ / PDF کھاتہ</button>
           ${Number(c.balance) > 0 ? `<button class="btn btn-blue" onclick="openModal('payment', ${c.id})">💰 رقم وصول کریں</button>` : ''}
+        </div>
+      `;
+    } else if (kind === 'account') {
+      const d = await api('account_khata', null, `id=${id}`);
+      const a = d.account;
+      title.textContent = `📒 اکاؤنٹ کھاتہ: ${a.name}`;
+      body.innerHTML = `
+        <div class="receipt-header">
+          <div style="font-weight:700;font-size:17px">${d.settings.kiln_name}</div>
+          <div style="font-size:13px;color:var(--muted)">اکاؤنٹ کھاتہ (لیجر): <b>${a.name}</b> • ابتدائی بیلنس: <span class="num">${fmtRs(d.totals.opening)}</span></div>
+        </div>
+        <div class="grid-3" style="grid-template-columns:repeat(3,1fr);margin-bottom:10px">
+          <div class="card" style="padding:8px;text-align:center"><div class="stat-label">کل جمع (+)</div><div class="num" style="color:var(--green)">${fmtRs(d.totals.in)}</div></div>
+          <div class="card" style="padding:8px;text-align:center"><div class="stat-label">کل نکلوائی (-)</div><div class="num" style="color:var(--red)">${fmtRs(d.totals.out)}</div></div>
+          <div class="card" style="padding:8px;text-align:center"><div class="stat-label">موجودہ بیلنس</div><div class="num">${fmtRs(d.totals.balance)}</div></div>
+        </div>
+        <div class="khata-table-wrap">
+          <table class="khata-table">
+            <thead>
+              <tr><th>تاریخ</th><th>تفصیل</th><th>جمع (+)</th><th>بنام (-)</th><th>بیلنس</th></tr>
+            </thead>
+            <tbody>
+              ${d.entries.length ? d.entries.map(e => `
+                <tr>
+                  <td class="num">${e.tx_date}</td>
+                  <td>${e.note || (e.tx_type === 'in' ? 'رقم جمع' : 'رقم نکلوائی')}</td>
+                  <td class="num" style="color:var(--green)">${e.tx_type === 'in' ? fmtRs(e.amount) : '-'}</td>
+                  <td class="num" style="color:var(--red)">${e.tx_type === 'out' ? fmtRs(e.amount) : '-'}</td>
+                  <td class="num">${fmtRs(e.running_balance)}</td>
+                </tr>
+              `).join('') : '<tr><td colspan="5" style="text-align:center">ابھی کوئی لین دین نہیں</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+        <div class="action-row no-print" style="margin-top:12px">
+          <button class="btn btn-primary" onclick="window.print()">🖨️ پرنٹ (A4)</button>
+          <button class="btn btn-outline" onclick="printThermal()">🧾 تھرمل (80mm)</button>
         </div>
       `;
     } else {
@@ -710,6 +841,10 @@ async function openReceipt(type, id, mode = 'receipt') {
   const bd = document.getElementById('modal-backdrop');
   const title = document.getElementById('modal-title');
   const body = document.getElementById('modal-body');
+  title.textContent = '🧾 رسید لوڈ ہو رہی ہے...';
+  body.innerHTML = renderSpinner('رسید تیار ہو رہی ہے...');
+  bd.classList.add('open');
+  document.body.classList.add('modal-is-open');
 
   try {
     const d = await api('receipt', null, `type=${encodeURIComponent(type)}&id=${id}`);
@@ -722,7 +857,7 @@ async function openReceipt(type, id, mode = 'receipt') {
         <div class="receipt-paper">
           <div class="receipt-header">
             <div style="font-size:18px;font-weight:700">${s.kiln_name}</div>
-            <div style="font-size:12px;color:var(--muted)">${s.owner_name} • ${s.phone}</div>
+            <div style="font-size:12px;color:var(--muted)">${s.owner_name} • <span class="num" dir="ltr">${s.phone}</span></div>
             <div class="receipt-badge">گیٹ پاس (GATE PASS) • <span class="num">${r.gate_pass_no || 'GP-' + r.id}</span></div>
           </div>
           <div class="receipt-row"><span>تاریخ:</span><span class="num">${r.sale_date}</span></div>
@@ -737,7 +872,10 @@ async function openReceipt(type, id, mode = 'receipt') {
             <span>دستخط چوکیدار / گیٹ</span>
           </div>
         </div>
-        <button class="btn btn-primary btn-block no-print" onclick="window.print()">🖨️ گیٹ پاس پرنٹ / PDF کریں</button>
+        <div class="action-row no-print">
+          <button class="btn btn-primary" style="flex:1" onclick="window.print()">🖨️ پرنٹ (A4)</button>
+          <button class="btn btn-outline" style="flex:1" onclick="printThermal()">🧾 تھرمل (80mm)</button>
+        </div>
       `;
     } else if (type === 'sale') {
       title.textContent = '🧾 فروخت کی رسید';
@@ -745,7 +883,7 @@ async function openReceipt(type, id, mode = 'receipt') {
         <div class="receipt-paper">
           <div class="receipt-header">
             <div style="font-size:18px;font-weight:700">${s.kiln_name}</div>
-            <div style="font-size:12px;color:var(--muted)">${s.owner_name} • ${s.phone}</div>
+            <div style="font-size:12px;color:var(--muted)">${s.owner_name} • <span class="num" dir="ltr">${s.phone}</span></div>
             <div class="receipt-badge">فروخت رسید • <span class="num">#${r.id}</span></div>
           </div>
           <div class="receipt-row"><span>تاریخ:</span><span class="num">${r.sale_date}</span></div>
@@ -764,8 +902,9 @@ async function openReceipt(type, id, mode = 'receipt') {
           </div>
         </div>
         <div class="action-row no-print">
-          <button class="btn btn-primary" style="flex:1" onclick="window.print()">🖨️ رسید پرنٹ / PDF</button>
-          <button class="btn btn-outline" style="flex:1" onclick="openReceipt('sale', ${r.id}, 'gatepass')">🚛 گیٹ پاس دیکھیں</button>
+          <button class="btn btn-primary" style="flex:1" onclick="window.print()">🖨️ پرنٹ (A4)</button>
+          <button class="btn btn-outline" style="flex:1" onclick="printThermal()">🧾 تھرمل (80mm)</button>
+          <button class="btn btn-outline" style="flex:1" onclick="openReceipt('sale', ${r.id}, 'gatepass')">🚛 گیٹ پاس</button>
         </div>
       `;
     } else if (type === 'payment') {
@@ -774,7 +913,7 @@ async function openReceipt(type, id, mode = 'receipt') {
         <div class="receipt-paper">
           <div class="receipt-header">
             <div style="font-size:18px;font-weight:700">${s.kiln_name}</div>
-            <div style="font-size:12px;color:var(--muted)">${s.owner_name} • ${s.phone}</div>
+            <div style="font-size:12px;color:var(--muted)">${s.owner_name} • <span class="num" dir="ltr">${s.phone}</span></div>
             <div class="receipt-badge">ادھار وصولی رسید</div>
           </div>
           <div class="receipt-row"><span>تاریخ:</span><span class="num">${r.payment_date}</span></div>
@@ -783,7 +922,10 @@ async function openReceipt(type, id, mode = 'receipt') {
           <div class="receipt-row"><span>موجودہ بقایا کھاتہ:</span><span class="num" style="color:var(--red)">${fmtRs(r.current_balance)}</span></div>
           <div class="receipt-sign"><span>دستخط گاہک</span><span>دستخط منشی</span></div>
         </div>
-        <button class="btn btn-primary btn-block no-print" onclick="window.print()">🖨️ رسید پرنٹ / PDF کریں</button>
+        <div class="action-row no-print">
+          <button class="btn btn-primary" style="flex:1" onclick="window.print()">🖨️ پرنٹ (A4)</button>
+          <button class="btn btn-outline" style="flex:1" onclick="printThermal()">🧾 تھرمل (80mm)</button>
+        </div>
       `;
     } else if (type === 'worker_tx') {
       title.textContent = '🧾 مزدور ادائیگی رسید';
@@ -799,7 +941,10 @@ async function openReceipt(type, id, mode = 'receipt') {
           <div class="receipt-row"><span>تفصیل:</span><span>${r.note || '---'}</span></div>
           <div class="receipt-sign"><span>انگوٹھا / دستخط مزدور</span><span>دستخط منشی</span></div>
         </div>
-        <button class="btn btn-primary btn-block no-print" onclick="window.print()">🖨️ رسید پرنٹ / PDF کریں</button>
+        <div class="action-row no-print">
+          <button class="btn btn-primary" style="flex:1" onclick="window.print()">🖨️ پرنٹ (A4)</button>
+          <button class="btn btn-outline" style="flex:1" onclick="printThermal()">🧾 تھرمل (80mm)</button>
+        </div>
       `;
     } else if (type === 'return') {
       title.textContent = '🧾 مال واپسی رسید';
@@ -807,7 +952,7 @@ async function openReceipt(type, id, mode = 'receipt') {
         <div class="receipt-paper">
           <div class="receipt-header">
             <div style="font-size:18px;font-weight:700">${s.kiln_name}</div>
-            <div style="font-size:12px;color:var(--muted)">${s.owner_name} • ${s.phone}</div>
+            <div style="font-size:12px;color:var(--muted)">${s.owner_name} • <span class="num" dir="ltr">${s.phone}</span></div>
             <div class="receipt-badge">مال واپسی رسید • <span class="num">#${r.id}</span></div>
           </div>
           <div class="receipt-row"><span>تاریخ:</span><span class="num">${r.return_date}</span></div>
@@ -821,7 +966,10 @@ async function openReceipt(type, id, mode = 'receipt') {
           <div class="receipt-row"><span>وجہ / نوٹ:</span><span>${r.note || '---'}</span></div>
           <div class="receipt-sign"><span>دستخط گاہک</span><span>دستخط منشی</span></div>
         </div>
-        <button class="btn btn-primary btn-block no-print" onclick="window.print()">🖨️ واپسی رسید پرنٹ / PDF</button>
+        <div class="action-row no-print">
+          <button class="btn btn-primary" style="flex:1" onclick="window.print()">🖨️ پرنٹ (A4)</button>
+          <button class="btn btn-outline" style="flex:1" onclick="printThermal()">🧾 تھرمل (80mm)</button>
+        </div>
       `;
     }
     bd.classList.add('open');
@@ -865,7 +1013,7 @@ async function openModal(kind, payload = null) {
           <label class="form-label">اینٹ کی قسم</label>
           <select class="form-control" id="s-grade" required onchange="onGradeChange()">
             <option value="">-- اینٹ کی قسم منتخب کریں --</option>
-            ${data.stock.map(s => `<option value="${s.grade_key}" data-rate="${s.default_rate_per_1000}">${s.grade_label} (اسٹاک: ${fmtNum(s.quantity)})</option>`).join('')}
+            ${data.stock.map(s => `<option value="${s.grade_key}" data-rate="${s.default_rate_per_1000}">${s.grade_label} (اسٹاک: ${fmtNum(s.quantity)}) — ریٹ: ${fmtRs(s.default_rate_per_1000)}</option>`).join('')}
           </select>
         </div>
         <div class="grid-2" style="grid-template-columns:1fr 1fr">
@@ -936,7 +1084,7 @@ async function openModal(kind, payload = null) {
           <label class="form-label">واپس آنے والی اینٹ کی قسم</label>
           <select class="form-control" id="ret-grade" required>
             <option value="">-- قسم منتخب کریں --</option>
-            ${data.stock.map(s => `<option value="${s.grade_key}" ${saleObj && saleObj.grade_key === s.grade_key ? 'selected' : ''}>${s.grade_label}</option>`).join('')}
+            ${data.stock.map(s => `<option value="${s.grade_key}" ${saleObj && saleObj.grade_key === s.grade_key ? 'selected' : ''}>${s.grade_label} — ریٹ: ${fmtRs(s.default_rate_per_1000)}</option>`).join('')}
           </select>
         </div>
         <div class="grid-2" style="grid-template-columns:1fr 1fr">
@@ -1081,6 +1229,7 @@ async function openModal(kind, payload = null) {
         <div class="form-group"><label class="form-label">نام</label><input type="text" class="form-control" id="c-name" value="" required placeholder="گاہک کا نام"></div>
         <div class="form-group"><label class="form-label">فون نمبر</label><input type="tel" class="form-control" id="c-phone" value="" placeholder="0300-0000000"></div>
         <div class="form-group"><label class="form-label">پتہ / گاؤں</label><input type="text" class="form-control" id="c-addr" value="" placeholder="علاقہ یا پتہ"></div>
+        <div class="form-group"><label class="form-label">ابتدائی بیلنس / پرانا ادھار (روپے - اختیاری)</label><input type="number" class="form-control" id="c-opening" value="" min="0" placeholder="مثلاً: 25000"></div>
         <button type="submit" class="btn btn-primary btn-block">محفوظ کریں</button>
       </form>
     `;
@@ -1097,6 +1246,8 @@ async function openModal(kind, payload = null) {
             <option value="بھرائی والا">بھرائی والا</option>
             <option value="جلائی والا">جلائی والا</option>
             <option value="نکاسی والا">نکاسی والا</option>
+            <option value="کولہ والا">کولہ والا</option>
+            <option value="کھیری والا">کھیری والا</option>
             <option value="منشی / چوکیدار">منشی / چوکیدار</option>
           </select>
         </div>
@@ -1109,6 +1260,10 @@ async function openModal(kind, payload = null) {
         </div>
         <div class="form-group"><label class="form-label">ریٹ یا ماہانہ تنخواہ (روپے)</label><input type="number" class="form-control" id="w-rate" value="" min="1" required placeholder="مثلاً: 1400"></div>
         <div class="form-group"><label class="form-label">فون نمبر</label><input type="tel" class="form-control" id="w-phone" value="" placeholder="0300-0000000"></div>
+        <div class="grid-2" style="grid-template-columns:1fr 1fr">
+          <div class="form-group"><label class="form-label">پرانی پیشگی (اختیاری)</label><input type="number" class="form-control" id="w-opening-peshgi" value="" min="0" placeholder="0"></div>
+          <div class="form-group"><label class="form-label">پرانی بقایا مزدوری (اختیاری)</label><input type="number" class="form-control" id="w-opening-earned" value="" min="0" placeholder="0"></div>
+        </div>
         <button type="submit" class="btn btn-primary btn-block">شامل کریں</button>
       </form>
     `;
@@ -1131,11 +1286,12 @@ async function openModal(kind, payload = null) {
     `;
   } else if (kind === 'rate') {
     const st = state.cache.production.stock.find(x => x.grade_key === payload);
-    title.textContent = `ریٹ تبدیل کریں (${st.grade_label})`;
+    title.textContent = `اسٹاک اور ریٹ (${st.grade_label})`;
     body.innerHTML = `
       <form onsubmit="submitRate(event, '${st.grade_key}')">
-        <div class="form-group"><label class="form-label">نیا ریٹ فی ہزار (موجودہ: ${fmtRs(st.default_rate_per_1000)})</label><input type="number" class="form-control" id="r-val" value="" min="0" required placeholder="نیا ریٹ درج کریں"></div>
-        <button type="submit" class="btn btn-primary btn-block">ریٹ اپڈیٹ کریں</button>
+        <div class="form-group"><label class="form-label">موجودہ / ابتدائی اسٹاک (تعداد)</label><input type="number" class="form-control" id="r-qty" value="${st.quantity}" min="0" required></div>
+        <div class="form-group"><label class="form-label">ریٹ فی ہزار (روپے)</label><input type="number" class="form-control" id="r-val" value="${st.default_rate_per_1000}" min="0" required></div>
+        <button type="submit" class="btn btn-primary btn-block">اسٹاک و ریٹ محفوظ کریں</button>
       </form>
     `;
   } else if (kind === 'account') {
@@ -1292,6 +1448,122 @@ async function openModal(kind, payload = null) {
         <button type="submit" class="btn btn-primary btn-block">محفوظ کریں</button>
       </form>
     `;
+  } else if (kind === 'adjust') {
+    const t = payload.type;
+    const id = payload.id;
+    let label = '';
+    let curVal = 0;
+    let workerObj = null;
+    if (t === 'account') {
+      const a = state.cache.accounts.accounts.find(x => x.id === id);
+      if (!a) return;
+      label = a.name;
+      curVal = Number(a.balance);
+    } else if (t === 'customer') {
+      const c = state.cache.sales.customers.find(x => x.id === id);
+      if (!c) return;
+      label = c.name;
+      curVal = Number(c.balance);
+    } else {
+      workerObj = state.cache.workers.workers.find(x => x.id === id);
+      if (!workerObj) return;
+      label = workerObj.name;
+      curVal = Number(workerObj.earned_balance);
+    }
+    title.textContent = `⚖️ بیلنس ایڈجسٹمنٹ (${label})`;
+    body.innerHTML = `
+      <form onsubmit="submitAdjust(event, '${t}', ${id})">
+        ${t === 'worker' ? `
+          <div class="form-group">
+            <label class="form-label">کس کھاتے کو ایڈجسٹ کرنا ہے؟</label>
+            <select class="form-control" id="adj-field" onchange="onAdjustFieldChange(${workerObj.earned_balance}, ${workerObj.peshgi_balance})">
+              <option value="earned_balance">کمائی بیلنس (موجودہ: ${fmtRs(workerObj.earned_balance)})</option>
+              <option value="peshgi_balance">پیشگی بیلنس (موجودہ: ${fmtRs(workerObj.peshgi_balance)})</option>
+            </select>
+          </div>
+        ` : `<input type="hidden" id="adj-field" value="balance">`}
+        <div class="calc-box">
+          <span>موجودہ بیلنس:</span>
+          <span class="num" id="adj-cur-lbl">${fmtRs(curVal)}</span>
+        </div>
+        <div class="form-group">
+          <label class="form-label">نیا / اصل بیلنس (روپے)</label>
+          <input type="number" class="form-control" id="adj-new" value="" min="0" required placeholder="اصل رقم درج کریں" oninput="calcAdjustDiff(${curVal})" data-cur="${curVal}">
+        </div>
+        <div class="calc-box" style="border-color:var(--amber)">
+          <span>فرق (ایڈجسٹمنٹ):</span>
+          <span class="num" id="adj-diff-lbl">Rs 0</span>
+        </div>
+        <div class="form-group"><label class="form-label">وجہ / نوٹ</label><input type="text" class="form-control" id="adj-note" value="" placeholder="مثلاً: گنتی میں فرق یا رعایت"></div>
+        <div class="form-group"><label class="form-label">تاریخ</label><input type="date" class="form-control" id="adj-date" value="${todayStr()}"></div>
+        <button type="submit" class="btn btn-amber btn-block">بیلنس ایڈجسٹ کریں</button>
+      </form>
+    `;
+  } else if (kind === 'edit_production') {
+    const l = state.cache.production.logs.find(x => x.id === payload);
+    if (!l) return;
+    title.textContent = '✏️ پیداوار / نکاسی ترمیم';
+    body.innerHTML = `
+      <form onsubmit="submitEditProduction(event, ${l.id})">
+        ${l.type === 'nikasi' ? `
+          <div class="form-group">
+            <label class="form-label">نکاسی اینٹ کی قسم</label>
+            <select class="form-control" id="ep-grade">
+              <option value="awwal" ${l.grade_key === 'awwal' ? 'selected' : ''}>اول اینٹ</option>
+              <option value="doem" ${l.grade_key === 'doem' ? 'selected' : ''}>دوئم اینٹ</option>
+              <option value="soem" ${l.grade_key === 'soem' ? 'selected' : ''}>سوئم / کھنگر</option>
+              <option value="rora" ${l.grade_key === 'rora' ? 'selected' : ''}>روڑا / ٹکڑا</option>
+            </select>
+          </div>
+        ` : `<input type="hidden" id="ep-grade" value="kachi">`}
+        <div class="form-group"><label class="form-label">تعداد (اینٹیں)</label><input type="number" class="form-control" id="ep-qty" value="${l.quantity}" min="1" required></div>
+        <div class="form-group"><label class="form-label">نوٹ</label><input type="text" class="form-control" id="ep-note" value="${l.note || ''}"></div>
+        <div class="form-group"><label class="form-label">تاریخ</label><input type="date" class="form-control" id="ep-date" value="${l.entry_date}"></div>
+        <button type="submit" class="btn btn-primary btn-block">تبدیلی محفوظ کریں</button>
+      </form>
+    `;
+  } else if (kind === 'edit_return') {
+    const r = state.cache.sales.returns.find(x => x.id === payload);
+    if (!r) return;
+    title.textContent = '✏️ مال واپسی ترمیم';
+    body.innerHTML = `
+      <form onsubmit="submitEditReturn(event, ${r.id})">
+        <div class="grid-2" style="grid-template-columns:1fr 1fr">
+          <div class="form-group"><label class="form-label">واپسی تعداد</label><input type="number" class="form-control" id="er-qty" value="${r.quantity}" min="1" required></div>
+          <div class="form-group"><label class="form-label">ریٹ فی ہزار</label><input type="number" class="form-control" id="er-rate" value="${r.rate_per_1000}" min="1" required></div>
+        </div>
+        <div class="grid-2" style="grid-template-columns:1fr 1fr">
+          <div class="form-group"><label class="form-label">نقد واپس رقم</label><input type="number" class="form-control" id="er-cash" value="${r.cash_refund}" min="0"></div>
+          <div class="form-group"><label class="form-label">تاریخ</label><input type="date" class="form-control" id="er-date" value="${r.return_date}"></div>
+        </div>
+        <div class="form-group"><label class="form-label">نوٹ</label><input type="text" class="form-control" id="er-note" value="${r.note || ''}"></div>
+        <button type="submit" class="btn btn-primary btn-block">تبدیلی محفوظ کریں</button>
+      </form>
+    `;
+  } else if (kind === 'edit_worker_tx') {
+    const t = state.cache.workers.transactions.find(x => x.id === payload);
+    if (!t) return;
+    title.textContent = `✏️ مزدور اندراج ترمیم (${t.worker_name})`;
+    body.innerHTML = `
+      <form onsubmit="submitEditWorkerTx(event, ${t.id})">
+        <div class="form-group"><label class="form-label">رقم (روپے)</label><input type="number" class="form-control" id="ewt-amt" value="${t.amount}" min="1" required></div>
+        <div class="form-group"><label class="form-label">نوٹ</label><input type="text" class="form-control" id="ewt-note" value="${t.note || ''}"></div>
+        <div class="form-group"><label class="form-label">تاریخ</label><input type="date" class="form-control" id="ewt-date" value="${t.tx_date}"></div>
+        <button type="submit" class="btn btn-primary btn-block">تبدیلی محفوظ کریں</button>
+      </form>
+    `;
+  } else if (kind === 'edit_account_tx') {
+    const t = state.cache.accounts.transactions.find(x => x.id === payload);
+    if (!t) return;
+    title.textContent = `✏️ اکاؤنٹ اندراج ترمیم (${t.account_name})`;
+    body.innerHTML = `
+      <form onsubmit="submitEditAccountTx(event, ${t.id})">
+        <div class="form-group"><label class="form-label">رقم (روپے)</label><input type="number" class="form-control" id="eat-amt" value="${t.amount}" min="1" required></div>
+        <div class="form-group"><label class="form-label">نوٹ</label><input type="text" class="form-control" id="eat-note" value="${t.note || ''}"></div>
+        <div class="form-group"><label class="form-label">تاریخ</label><input type="date" class="form-control" id="eat-date" value="${t.tx_date}"></div>
+        <button type="submit" class="btn btn-primary btn-block">تبدیلی محفوظ کریں</button>
+      </form>
+    `;
   } else if (kind === 'edit_account') {
     const a = state.cache.accounts.accounts.find(x => x.id === payload);
     if (!a) return;
@@ -1307,6 +1579,7 @@ async function openModal(kind, payload = null) {
             <option value="mobile" ${a.type === 'mobile' ? 'selected' : ''}>موبائل والیٹ</option>
           </select>
         </div>
+        <div class="form-group"><label class="form-label">ابتدائی بیلنس (روپے)</label><input type="number" class="form-control" id="ea-opening" value="${a.opening_balance}" min="0"></div>
         <button type="submit" class="btn btn-primary btn-block">محفوظ کریں</button>
       </form>
     `;
@@ -1472,7 +1745,8 @@ async function submitCustomer(e) {
     const res = await api('add_customer', {
       name: document.getElementById('c-name').value,
       phone: document.getElementById('c-phone').value,
-      address: document.getElementById('c-addr').value
+      address: document.getElementById('c-addr').value,
+      opening_balance: Number(document.getElementById('c-opening').value || 0)
     });
     closeModal();
     showToast(res.message);
@@ -1488,7 +1762,9 @@ async function submitWorker(e) {
       role: document.getElementById('w-role').value,
       pay_type: document.getElementById('w-ptype').value,
       rate: Number(document.getElementById('w-rate').value),
-      phone: document.getElementById('w-phone').value
+      phone: document.getElementById('w-phone').value,
+      opening_peshgi: Number(document.getElementById('w-opening-peshgi').value || 0),
+      opening_earned: Number(document.getElementById('w-opening-earned').value || 0)
     });
     closeModal();
     showToast(res.message);
@@ -1521,6 +1797,7 @@ async function submitRate(e, gradeKey) {
   try {
     const res = await api('update_stock_rate', {
       grade_key: gradeKey,
+      quantity: Number(document.getElementById('r-qty').value),
       default_rate_per_1000: Number(document.getElementById('r-val').value)
     });
     closeModal();
@@ -1654,13 +1931,116 @@ async function submitEditExpense(e, id) {
   } catch (err) { showToast(err.message, 'error'); }
 }
 
+function onAdjustFieldChange(earned, peshgi) {
+  const f = document.getElementById('adj-field').value;
+  const cur = f === 'peshgi_balance' ? Number(peshgi) : Number(earned);
+  document.getElementById('adj-cur-lbl').textContent = fmtRs(cur);
+  const inp = document.getElementById('adj-new');
+  inp.dataset.cur = cur;
+  calcAdjustDiff();
+}
+
+function calcAdjustDiff() {
+  const inp = document.getElementById('adj-new');
+  if (!inp) return;
+  const cur = Number(inp.dataset.cur || 0);
+  const nw = inp.value === '' ? cur : Number(inp.value);
+  const diff = nw - cur;
+  const lbl = document.getElementById('adj-diff-lbl');
+  if (lbl) {
+    lbl.textContent = (diff >= 0 ? '+' : '-') + fmtRs(Math.abs(diff));
+    lbl.style.color = diff >= 0 ? 'var(--green)' : 'var(--red)';
+  }
+}
+
+async function submitAdjust(e, entityType, entityId) {
+  e.preventDefault();
+  try {
+    const res = await api('adjust_balance', {
+      entity_type: entityType,
+      entity_id: entityId,
+      field_name: document.getElementById('adj-field').value,
+      new_balance: Number(document.getElementById('adj-new').value),
+      note: document.getElementById('adj-note').value,
+      adj_date: document.getElementById('adj-date').value
+    });
+    closeModal();
+    showToast(res.message);
+    loadCurrentTab();
+  } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function submitEditProduction(e, id) {
+  e.preventDefault();
+  try {
+    const res = await api('edit_production', {
+      id,
+      grade_key: document.getElementById('ep-grade').value,
+      quantity: Number(document.getElementById('ep-qty').value),
+      note: document.getElementById('ep-note').value,
+      entry_date: document.getElementById('ep-date').value
+    });
+    closeModal();
+    showToast(res.message);
+    loadCurrentTab();
+  } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function submitEditReturn(e, id) {
+  e.preventDefault();
+  try {
+    const res = await api('edit_return', {
+      id,
+      quantity: Number(document.getElementById('er-qty').value),
+      rate_per_1000: Number(document.getElementById('er-rate').value),
+      cash_refund: Number(document.getElementById('er-cash').value || 0),
+      note: document.getElementById('er-note').value,
+      return_date: document.getElementById('er-date').value
+    });
+    closeModal();
+    showToast(res.message);
+    loadCurrentTab();
+  } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function submitEditWorkerTx(e, id) {
+  e.preventDefault();
+  try {
+    const res = await api('edit_worker_tx', {
+      id,
+      amount: Number(document.getElementById('ewt-amt').value),
+      note: document.getElementById('ewt-note').value,
+      tx_date: document.getElementById('ewt-date').value
+    });
+    closeModal();
+    showToast(res.message);
+    loadCurrentTab();
+  } catch (err) { showToast(err.message, 'error'); }
+}
+
+async function submitEditAccountTx(e, id) {
+  e.preventDefault();
+  try {
+    const res = await api('edit_account_tx', {
+      id,
+      amount: Number(document.getElementById('eat-amt').value),
+      note: document.getElementById('eat-note').value,
+      tx_date: document.getElementById('eat-date').value
+    });
+    closeModal();
+    showToast(res.message);
+    loadCurrentTab();
+  } catch (err) { showToast(err.message, 'error'); }
+}
+
 async function submitEditAccount(e, id) {
   e.preventDefault();
   try {
     const res = await api('edit_account', {
       id,
       name: document.getElementById('ea-name').value,
-      type: document.getElementById('ea-type').value
+      type: document.getElementById('ea-type').value,
+      opening_balance: Number(document.getElementById('ea-opening').value || 0)
     });
     closeModal();
     showToast(res.message);
@@ -1671,6 +2051,9 @@ async function submitEditAccount(e, id) {
 /* Dedicated Sale Invoice Page */
 async function openInvoice(saleId) {
   try {
+    syncUrl({ tab: 'invoice', id: saleId }, true);
+    setActiveNav('sales');
+    document.getElementById('app-content').innerHTML = renderSkeleton();
     const d = await api('receipt', null, `type=sale&id=${saleId}`);
     const s = d.settings;
     const r = d.record;
@@ -1680,7 +2063,8 @@ async function openInvoice(saleId) {
     el.innerHTML = `
       <div class="action-row no-print" style="margin-bottom:12px">
         <button class="btn btn-sm btn-outline" onclick="switchTab('sales')">← فروخت لسٹ پر واپس</button>
-        <button class="btn btn-sm btn-primary" onclick="window.print()">🖨️ پرنٹ / PDF انوائس</button>
+        <button class="btn btn-sm btn-primary" onclick="window.print()">🖨️ پرنٹ (A4)</button>
+        <button class="btn btn-sm btn-outline" onclick="printThermal()">🧾 تھرمل (80mm)</button>
         <button class="btn btn-sm btn-outline" onclick="openReceipt('sale', ${r.id}, 'gatepass')">🚛 گیٹ پاس</button>
         <button class="btn btn-sm btn-amber" onclick="openModal('return', ${r.id})">↩️ اس بل پر واپسی</button>
         <button class="btn btn-sm btn-outline" onclick="openModal('edit_sale', ${r.id})">✏️ ترمیم</button>
@@ -1690,7 +2074,7 @@ async function openInvoice(saleId) {
         <div class="receipt-header" style="display:flex;justify-content:space-between;align-items:center;text-align:right;flex-wrap:wrap;gap:10px">
           <div>
             <div style="font-size:21px;font-weight:700;color:var(--primary)">${s.kiln_name}</div>
-            <div style="font-size:13px;color:var(--muted)">${s.owner_name} • ${s.phone}</div>
+            <div style="font-size:13px;color:var(--muted)">${s.owner_name} • <span class="num" dir="ltr">${s.phone}</span></div>
           </div>
           <div style="text-align:left">
             <div class="receipt-badge" style="font-size:15px">سیل انوائس / بل (SALE INVOICE)</div>
@@ -1758,6 +2142,9 @@ async function openInvoice(saleId) {
 /* End-of-Day Closing Report Page */
 async function openDailyReport(dt = todayStr()) {
   try {
+    syncUrl({ tab: 'daily_report', date: dt }, true);
+    setActiveNav('dashboard');
+    document.getElementById('app-content').innerHTML = renderSkeleton();
     const d = await api('daily_report', null, `date=${encodeURIComponent(dt)}`);
     const s = d.settings;
     const sum = d.summary;
@@ -1773,15 +2160,16 @@ async function openDailyReport(dt = todayStr()) {
           <div class="action-row">
             <button class="btn btn-sm btn-outline" onclick="switchTab('dashboard')">← ہوم پر واپس</button>
             <button class="btn btn-sm btn-outline" onclick="openDailyReport(todayStr())">آج</button>
-            <button class="btn btn-sm btn-green" onclick="window.print()">🖨️ پرنٹ / PDF رپورٹ</button>
+            <button class="btn btn-sm btn-green" onclick="window.print()">🖨️ پرنٹ (A4)</button>
+            <button class="btn btn-sm btn-outline" onclick="printThermal()">🧾 تھرمل (80mm)</button>
           </div>
         </div>
       </div>
 
-      <div class="card print-report-area" style="padding:18px">
+      <div class="card print-report-area eod-sheet" style="padding:18px">
         <div class="receipt-header">
           <div style="font-size:20px;font-weight:700;color:var(--primary)">${s.kiln_name}</div>
-          <div style="font-size:13px;color:var(--muted)">${s.owner_name} • ${s.phone}</div>
+          <div style="font-size:13px;color:var(--muted)">${s.owner_name} • <span class="num" dir="ltr">${s.phone}</span></div>
           <div class="receipt-badge" style="font-size:14px">روزانہ اختتامی رپورٹ (دن کا مکمل حساب) • <span class="num">${d.date}</span></div>
         </div>
 
@@ -1792,10 +2180,10 @@ async function openDailyReport(dt = todayStr()) {
           <div class="card stat-card amber"><span class="stat-label">آج کا نیا ادھار (وصول ہونا باقی)</span><span class="stat-value num">${fmtRs(sum.sales_due)}</span></div>
         </div>
 
-        <div style="font-weight:700;margin:14px 0 6px">1️⃣ آج کی اینٹ فروخت (کل اینٹیں: <span class="num">${fmtNum(sum.sales_qty)}</span> • کل بل: <span class="num">${fmtRs(sum.sales_total)}</span>)</div>
+        <div class="eod-sec-title">1. آج کی اینٹ فروخت</div>
         <div class="khata-table-wrap">
           <table class="khata-table">
-            <thead><tr><th>گاہک</th><th>قسم</th><th>تعداد</th><th>کل بل</th><th>نقد ملا</th><th>باقی ادھار</th></tr></thead>
+            <thead><tr><th>گاہک</th><th>قسم</th><th class="num">تعداد</th><th class="num">کل بل</th><th class="num">نقد ملا</th><th class="num">باقی ادھار</th></tr></thead>
             <tbody>
               ${d.sales.length ? d.sales.map(x => `
                 <tr>
@@ -1808,33 +2196,48 @@ async function openDailyReport(dt = todayStr()) {
                 </tr>
               `).join('') : '<tr><td colspan="6" style="text-align:center">آج کوئی فروخت نہیں ہوئی</td></tr>'}
             </tbody>
+            <tfoot>
+              <tr>
+                <td colspan="2"><b>کل میزان (فروخت)</b></td>
+                <td class="num"><b>${fmtNum(sum.sales_qty)}</b></td>
+                <td class="num"><b>${fmtRs(sum.sales_total)}</b></td>
+                <td class="num"><b>${fmtRs(sum.sales_cash)}</b></td>
+                <td class="num"><b>${fmtRs(sum.sales_due)}</b></td>
+              </tr>
+            </tfoot>
           </table>
         </div>
 
-        <div style="font-weight:700;margin:14px 0 6px">2️⃣ آج کی ادھار وصولی (کل: <span class="num" style="color:var(--green)">${fmtRs(sum.payments_total)}</span>)</div>
+        <div class="eod-sec-title">2. آج کی ادھار وصولی</div>
         <div class="khata-table-wrap">
           <table class="khata-table">
-            <thead><tr><th>گاہک</th><th>تفصیل</th><th>رقم وصولی</th></tr></thead>
+            <thead><tr><th>گاہک</th><th>تفصیل</th><th class="num">رقم وصولی</th></tr></thead>
             <tbody>
               ${d.payments.length ? d.payments.map(p => `<tr><td>${p.customer_name}</td><td>${p.note || '-'}</td><td class="num" style="color:var(--green)">${fmtRs(p.amount)}</td></tr>`).join('') : '<tr><td colspan="3" style="text-align:center">آج کوئی ادھار وصولی نہیں ہوئی</td></tr>'}
             </tbody>
+            <tfoot>
+              <tr><td colspan="2"><b>کل وصولی</b></td><td class="num"><b>${fmtRs(sum.payments_total)}</b></td></tr>
+            </tfoot>
           </table>
         </div>
 
-        <div style="font-weight:700;margin:14px 0 6px">3️⃣ آج کے اخراجات (کل: <span class="num" style="color:var(--red)">${fmtRs(sum.expenses_total)}</span>)</div>
+        <div class="eod-sec-title">3. آج کے اخراجات</div>
         <div class="khata-table-wrap">
           <table class="khata-table">
-            <thead><tr><th>قسم</th><th>تفصیل</th><th>رقم</th></tr></thead>
+            <thead><tr><th>قسم</th><th>تفصیل</th><th class="num">رقم</th></tr></thead>
             <tbody>
               ${d.expenses.length ? d.expenses.map(e => `<tr><td>${e.category}</td><td>${e.title}</td><td class="num" style="color:var(--red)">${fmtRs(e.amount)}</td></tr>`).join('') : '<tr><td colspan="3" style="text-align:center">آج کوئی خرچہ نہیں ہوا</td></tr>'}
             </tbody>
+            <tfoot>
+              <tr><td colspan="2"><b>کل اخراجات</b></td><td class="num"><b>${fmtRs(sum.expenses_total)}</b></td></tr>
+            </tfoot>
           </table>
         </div>
 
-        <div style="font-weight:700;margin:14px 0 6px">4️⃣ آج کا مزدور حساب (پیشگی / تنخواہ ادائیگی: <span class="num" style="color:var(--red)">${fmtRs(sum.labor_cash_out)}</span>)</div>
+        <div class="eod-sec-title">4. آج کا مزدور حساب</div>
         <div class="khata-table-wrap">
           <table class="khata-table">
-            <thead><tr><th>مزدور</th><th>قسم</th><th>تفصیل</th><th>رقم</th></tr></thead>
+            <thead><tr><th>مزدور</th><th>قسم</th><th>تفصیل</th><th class="num">رقم</th></tr></thead>
             <tbody>
               ${d.worker_tx.length ? d.worker_tx.map(w => `
                 <tr>
@@ -1845,10 +2248,13 @@ async function openDailyReport(dt = todayStr()) {
                 </tr>
               `).join('') : '<tr><td colspan="4" style="text-align:center">آج مزدور کا کوئی اندراج نہیں ہوا</td></tr>'}
             </tbody>
+            <tfoot>
+              <tr><td colspan="3"><b>کل نقد ادائیگی (پیشگی / تنخواہ)</b></td><td class="num"><b>${fmtRs(sum.labor_cash_out)}</b></td></tr>
+            </tfoot>
           </table>
         </div>
 
-        <div style="font-weight:700;margin:14px 0 6px">5️⃣ آج کی پیداوار / نکاسی و مال واپسی</div>
+        <div class="eod-sec-title">5. آج کی پیداوار / نکاسی و مال واپسی</div>
         <div class="khata-table-wrap">
           <table class="khata-table">
             <thead><tr><th>کام / واپسی</th><th>تفصیل</th><th>تعداد</th></tr></thead>
@@ -1897,12 +2303,42 @@ function showPinScreen() {
   document.getElementById('app-shell').style.display = 'none';
 }
 
+function restoreFromUrl() {
+  const sp = new URLSearchParams(window.location.search);
+  const urlTab = sp.get('tab') || 'dashboard';
+  const urlSub = sp.get('sub');
+
+  if (urlTab === 'invoice' && sp.get('id')) {
+    openInvoice(Number(sp.get('id')));
+    return;
+  }
+  if (urlTab === 'daily_report') {
+    openDailyReport(sp.get('date') || todayStr());
+    return;
+  }
+
+  const validTabs = ['dashboard', 'sales', 'production', 'workers', 'accounts'];
+  const tab = validTabs.includes(urlTab) ? urlTab : 'dashboard';
+  state.tab = tab;
+  if (urlSub && state.subTab[tab] !== undefined) {
+    state.subTab[tab] = urlSub;
+  }
+  setActiveNav(tab);
+  loadCurrentTab();
+}
+
 function showAppShell() {
   state.authenticated = true;
   document.getElementById('pin-screen').style.display = 'none';
   document.getElementById('app-shell').style.display = 'flex';
-  loadCurrentTab();
+  restoreFromUrl();
 }
+
+window.addEventListener('popstate', () => {
+  if (state.authenticated) {
+    restoreFromUrl();
+  }
+});
 
 function renderPinDots() {
   const dots = document.querySelectorAll('#pin-dots span');

@@ -111,7 +111,7 @@ try {
         case 'sales': {
             $sales = $db->query("SELECT * FROM sales ORDER BY sale_date DESC, id DESC LIMIT 100")->fetchAll();
             $customers = $db->query("SELECT * FROM customers ORDER BY balance DESC, name ASC")->fetchAll();
-            $stock = $db->query("SELECT * FROM brick_stock WHERE grade_key != 'kachi' ORDER BY id ASC")->fetchAll();
+            $stock = $db->query("SELECT * FROM brick_stock ORDER BY id ASC")->fetchAll();
             $returns = $db->query("SELECT * FROM sales_returns ORDER BY return_date DESC, id DESC LIMIT 60")->fetchAll();
             jsonResponse(['ok' => true, 'sales' => $sales, 'customers' => $customers, 'stock' => $stock, 'returns' => $returns]);
         }
@@ -256,11 +256,12 @@ try {
             $name = trim((string)($in['name'] ?? ''));
             $phone = trim((string)($in['phone'] ?? ''));
             $address = trim((string)($in['address'] ?? ''));
+            $opening = max(0.0, (float)($in['opening_balance'] ?? 0));
             if ($name === '') {
                 jsonResponse(['ok' => false, 'error' => 'گاہک کا نام لکھنا ضروری ہے۔'], 400);
             }
-            $stmt = $db->prepare("INSERT INTO customers (name, phone, address, balance) VALUES (?, ?, ?, 0)");
-            $stmt->execute([$name, $phone, $address]);
+            $stmt = $db->prepare("INSERT INTO customers (name, phone, address, balance) VALUES (?, ?, ?, ?)");
+            $stmt->execute([$name, $phone, $address, $opening]);
             jsonResponse(['ok' => true, 'message' => 'نیا گاہک شامل ہو گیا!']);
         }
 
@@ -351,11 +352,17 @@ try {
             $in = getJsonInput();
             $gradeKey = trim((string)($in['grade_key'] ?? ''));
             $rate = (float)($in['default_rate_per_1000'] ?? 0);
+            $hasQty = array_key_exists('quantity', $in) && $in['quantity'] !== '' && $in['quantity'] !== null;
+            $qty = $hasQty ? max(0, (int)$in['quantity']) : null;
             if ($gradeKey === '' || $rate < 0) {
-                jsonResponse(['ok' => false, 'error' => 'درست ریٹ درج کریں۔'], 400);
+                jsonResponse(['ok' => false, 'error' => 'درست ریٹ یا تعداد درج کریں۔'], 400);
             }
-            $db->prepare("UPDATE brick_stock SET default_rate_per_1000 = ? WHERE grade_key = ?")->execute([$rate, $gradeKey]);
-            jsonResponse(['ok' => true, 'message' => 'ریٹ اپڈیٹ ہو گیا!']);
+            if ($qty !== null) {
+                $db->prepare("UPDATE brick_stock SET quantity = ?, default_rate_per_1000 = ? WHERE grade_key = ?")->execute([$qty, $rate, $gradeKey]);
+            } else {
+                $db->prepare("UPDATE brick_stock SET default_rate_per_1000 = ? WHERE grade_key = ?")->execute([$rate, $gradeKey]);
+            }
+            jsonResponse(['ok' => true, 'message' => 'اسٹاک اور ریٹ اپڈیٹ ہو گیا!']);
         }
 
         case 'workers': {
@@ -371,11 +378,13 @@ try {
             $phone = trim((string)($in['phone'] ?? ''));
             $payType = ($in['pay_type'] ?? 'piece') === 'monthly' ? 'monthly' : 'piece';
             $rate = (float)($in['rate'] ?? 0);
+            $openingPeshgi = max(0.0, (float)($in['opening_peshgi'] ?? 0));
+            $openingEarned = max(0.0, (float)($in['opening_earned'] ?? 0));
             if ($name === '' || $rate <= 0) {
                 jsonResponse(['ok' => false, 'error' => 'مزدور کا نام اور ریٹ/تنخواہ درج کریں۔'], 400);
             }
-            $earnedInit = $payType === 'monthly' ? $rate : 0;
-            $db->prepare("INSERT INTO workers (name, role, phone, pay_type, rate, peshgi_balance, earned_balance) VALUES (?, ?, ?, ?, ?, 0, ?)")->execute([$name, $role, $phone, $payType, $rate, $earnedInit]);
+            $earnedInit = $openingEarned + ($payType === 'monthly' ? $rate : 0);
+            $db->prepare("INSERT INTO workers (name, role, phone, pay_type, rate, peshgi_balance, earned_balance) VALUES (?, ?, ?, ?, ?, ?, ?)")->execute([$name, $role, $phone, $payType, $rate, $openingPeshgi, $earnedInit]);
             jsonResponse(['ok' => true, 'message' => 'نیا مزدور / ملازم شامل ہو گیا!']);
         }
 
@@ -505,10 +514,12 @@ try {
                 (SELECT id, 'payment' AS kind, payment_date AS dt, created_at, CONCAT('رقم وصولی: ', COALESCE(NULLIF(note,''), 'نقد')) AS title, 0 AS debit, amount AS credit FROM customer_payments WHERE customer_id = ?)
                 UNION ALL
                 (SELECT id, 'return' AS kind, return_date AS dt, created_at, CONCAT('مال واپسی: ', FORMAT(quantity,0), ' ', grade_label) AS title, 0 AS debit, (total_amount - cash_refund) AS credit FROM sales_returns WHERE customer_id = ?)
+                UNION ALL
+                (SELECT id, 'adjust' AS kind, adj_date AS dt, created_at, CONCAT('بیلنس ایڈجسٹمنٹ: ', COALESCE(NULLIF(note,''), 'دستی درستگی')) AS title, IF(diff > 0, diff, 0) AS debit, IF(diff < 0, ABS(diff), 0) AS credit FROM balance_adjustments WHERE entity_type = 'customer' AND entity_id = ?)
                 ORDER BY dt ASC, created_at ASC, id ASC
             ";
             $stmt = $db->prepare($sql);
-            $stmt->execute([$id, $id, $id]);
+            $stmt->execute([$id, $id, $id, $id]);
             $rows = $stmt->fetchAll();
 
             $running = 0.0;
@@ -602,6 +613,49 @@ try {
                 jsonResponse(['ok' => false, 'error' => 'رسید کا ریکارڈ نہیں ملا۔'], 404);
             }
             jsonResponse(['ok' => true, 'settings' => $settings, 'type' => $type, 'record' => $row]);
+        }
+
+        case 'account_khata': {
+            $id = (int)($_GET['id'] ?? 0);
+            $aStmt = $db->prepare("SELECT * FROM accounts WHERE id = ?");
+            $aStmt->execute([$id]);
+            $account = $aStmt->fetch();
+            if (!$account) {
+                jsonResponse(['ok' => false, 'error' => 'اکاؤنٹ نہیں ملا۔'], 404);
+            }
+            $settings = $db->query("SELECT * FROM settings WHERE id = 1")->fetch();
+            $tStmt = $db->prepare("SELECT * FROM account_transactions WHERE account_id = ? ORDER BY tx_date ASC, id ASC");
+            $tStmt->execute([$id]);
+            $rows = $tStmt->fetchAll();
+
+            $running = (float)$account['opening_balance'];
+            $totalIn = 0.0;
+            $totalOut = 0.0;
+            foreach ($rows as &$r) {
+                $amt = (float)$r['amount'];
+                if ($r['tx_type'] === 'in') {
+                    $totalIn += $amt;
+                    $running += $amt;
+                } else {
+                    $totalOut += $amt;
+                    $running -= $amt;
+                }
+                $r['running_balance'] = round($running, 2);
+            }
+            unset($r);
+
+            jsonResponse([
+                'ok' => true,
+                'settings' => $settings,
+                'account' => $account,
+                'entries' => array_reverse($rows),
+                'totals' => [
+                    'opening' => (float)$account['opening_balance'],
+                    'in' => $totalIn,
+                    'out' => $totalOut,
+                    'balance' => (float)$account['balance']
+                ]
+            ]);
         }
 
         case 'accounts': {
@@ -957,6 +1011,98 @@ try {
             jsonResponse(['ok' => true, 'message' => 'وصولی حذف ہو گئی!']);
         }
 
+        case 'edit_production': {
+            $in = getJsonInput();
+            $id = (int)($in['id'] ?? 0);
+            $newQty = (int)($in['quantity'] ?? 0);
+            $newGrade = trim((string)($in['grade_key'] ?? ''));
+            $note = trim((string)($in['note'] ?? ''));
+            $entryDate = !empty($in['entry_date']) ? $in['entry_date'] : date('Y-m-d');
+            if ($id <= 0 || $newQty <= 0) {
+                jsonResponse(['ok' => false, 'error' => 'درست تعداد درج کریں۔'], 400);
+            }
+
+            $db->beginTransaction();
+            $st = $db->prepare("SELECT * FROM production_logs WHERE id = ? FOR UPDATE");
+            $st->execute([$id]);
+            $old = $st->fetch();
+            if (!$old) {
+                $db->rollBack();
+                jsonResponse(['ok' => false, 'error' => 'پیداوار کا ریکارڈ نہیں ملا۔'], 404);
+            }
+
+            $oldQty = (int)$old['quantity'];
+            if ($old['type'] === 'pather') {
+                $newGrade = 'kachi';
+                $db->prepare("UPDATE brick_stock SET quantity = GREATEST(0, quantity - ?) WHERE grade_key = 'kachi'")->execute([$oldQty]);
+                $db->prepare("UPDATE brick_stock SET quantity = quantity + ? WHERE grade_key = 'kachi'")->execute([$newQty]);
+            } else {
+                if ($newGrade === '' || $newGrade === 'kachi') {
+                    $newGrade = $old['grade_key'];
+                }
+                $db->prepare("UPDATE brick_stock SET quantity = quantity + ? WHERE grade_key = 'kachi'")->execute([$oldQty]);
+                $db->prepare("UPDATE brick_stock SET quantity = GREATEST(0, quantity - ?) WHERE grade_key = ?")->execute([$oldQty, $old['grade_key']]);
+
+                $kachiQty = (int)$db->query("SELECT quantity FROM brick_stock WHERE grade_key = 'kachi' FOR UPDATE")->fetchColumn();
+                if ($kachiQty < $newQty) {
+                    $db->rollBack();
+                    jsonResponse(['ok' => false, 'error' => 'کچی اینٹ کا اسٹاک کم ہے (موجود: ' . number_format($kachiQty) . ')۔'], 400);
+                }
+                $db->prepare("UPDATE brick_stock SET quantity = quantity - ? WHERE grade_key = 'kachi'")->execute([$newQty]);
+                $db->prepare("UPDATE brick_stock SET quantity = quantity + ? WHERE grade_key = ?")->execute([$newQty, $newGrade]);
+            }
+
+            $db->prepare("UPDATE production_logs SET grade_key=?, quantity=?, note=?, entry_date=? WHERE id=?")->execute([$newGrade, $newQty, $note, $entryDate, $id]);
+            $db->commit();
+            jsonResponse(['ok' => true, 'message' => 'پیداوار کا ریکارڈ اپڈیٹ ہو گیا!']);
+        }
+
+        case 'edit_return': {
+            $in = getJsonInput();
+            $id = (int)($in['id'] ?? 0);
+            $newQty = (int)($in['quantity'] ?? 0);
+            $newRate = (float)($in['rate_per_1000'] ?? 0);
+            $newCash = max(0.0, (float)($in['cash_refund'] ?? 0));
+            $note = trim((string)($in['note'] ?? ''));
+            $retDate = !empty($in['return_date']) ? $in['return_date'] : date('Y-m-d');
+
+            if ($id <= 0 || $newQty <= 0 || $newRate <= 0) {
+                jsonResponse(['ok' => false, 'error' => 'درست تعداد اور ریٹ درج کریں۔'], 400);
+            }
+
+            $db->beginTransaction();
+            $st = $db->prepare("SELECT * FROM sales_returns WHERE id = ? FOR UPDATE");
+            $st->execute([$id]);
+            $old = $st->fetch();
+            if (!$old) {
+                $db->rollBack();
+                jsonResponse(['ok' => false, 'error' => 'واپسی کا ریکارڈ نہیں ملا۔'], 404);
+            }
+
+            // Reverse old return stock and credit
+            $db->prepare("UPDATE brick_stock SET quantity = GREATEST(0, quantity - ?) WHERE grade_key = ?")->execute([(int)$old['quantity'], $old['grade_key']]);
+            $oldCredit = max(0.0, (float)$old['total_amount'] - (float)$old['cash_refund']);
+            if ($old['customer_id'] && $oldCredit > 0) {
+                $db->prepare("UPDATE customers SET balance = balance + ? WHERE id = ?")->execute([$oldCredit, $old['customer_id']]);
+            }
+
+            // Apply new return
+            $newTotal = round(($newQty / 1000) * $newRate, 2);
+            if ($newCash > $newTotal) $newCash = $newTotal;
+            $newCredit = max(0.0, round($newTotal - $newCash, 2));
+
+            $db->prepare("UPDATE brick_stock SET quantity = quantity + ? WHERE grade_key = ?")->execute([$newQty, $old['grade_key']]);
+            if ($old['customer_id'] && $newCredit > 0) {
+                $db->prepare("UPDATE customers SET balance = GREATEST(0, balance - ?) WHERE id = ?")->execute([$newCredit, $old['customer_id']]);
+            }
+
+            $db->prepare("UPDATE sales_returns SET quantity=?, rate_per_1000=?, total_amount=?, cash_refund=?, note=?, return_date=? WHERE id=?")
+                ->execute([$newQty, $newRate, $newTotal, $newCash, $note, $retDate, $id]);
+
+            $db->commit();
+            jsonResponse(['ok' => true, 'message' => 'مال واپسی اپڈیٹ ہو گئی!']);
+        }
+
         case 'delete_production': {
             $in = getJsonInput();
             $id = (int)($in['id'] ?? 0);
@@ -998,6 +1144,39 @@ try {
             $id = (int)($in['id'] ?? 0);
             $db->prepare("DELETE FROM workers WHERE id = ?")->execute([$id]);
             jsonResponse(['ok' => true, 'message' => 'مزدور حذف ہو گیا!']);
+        }
+
+        case 'edit_worker_tx': {
+            $in = getJsonInput();
+            $id = (int)($in['id'] ?? 0);
+            $newAmt = (float)($in['amount'] ?? 0);
+            $note = trim((string)($in['note'] ?? ''));
+            $txDate = !empty($in['tx_date']) ? $in['tx_date'] : date('Y-m-d');
+            if ($id <= 0 || $newAmt <= 0) {
+                jsonResponse(['ok' => false, 'error' => 'درست رقم درج کریں۔'], 400);
+            }
+
+            $db->beginTransaction();
+            $st = $db->prepare("SELECT * FROM worker_transactions WHERE id = ? FOR UPDATE");
+            $st->execute([$id]);
+            $old = $st->fetch();
+            if (!$old) {
+                $db->rollBack();
+                jsonResponse(['ok' => false, 'error' => 'ریکارڈ نہیں ملا۔'], 404);
+            }
+
+            $diff = $newAmt - (float)$old['amount'];
+            if ($old['tx_type'] === 'peshgi') {
+                $db->prepare("UPDATE workers SET peshgi_balance = GREATEST(0, peshgi_balance + ?) WHERE id = ?")->execute([$diff, $old['worker_id']]);
+            } elseif ($old['tx_type'] === 'work') {
+                $db->prepare("UPDATE workers SET earned_balance = GREATEST(0, earned_balance + ?) WHERE id = ?")->execute([$diff, $old['worker_id']]);
+            } elseif ($old['tx_type'] === 'salary_paid') {
+                $db->prepare("UPDATE workers SET earned_balance = GREATEST(0, earned_balance - ?) WHERE id = ?")->execute([$diff, $old['worker_id']]);
+            }
+
+            $db->prepare("UPDATE worker_transactions SET amount=?, note=?, tx_date=? WHERE id=?")->execute([$newAmt, $note, $txDate, $id]);
+            $db->commit();
+            jsonResponse(['ok' => true, 'message' => 'مزدور کا اندراج اپڈیٹ ہو گیا!']);
         }
 
         case 'delete_worker_tx': {
@@ -1048,10 +1227,22 @@ try {
             $id = (int)($in['id'] ?? 0);
             $name = trim((string)($in['name'] ?? ''));
             $type = in_array($in['type'] ?? '', ['cash', 'bank', 'mobile'], true) ? $in['type'] : 'bank';
+            $hasOpening = array_key_exists('opening_balance', $in) && $in['opening_balance'] !== '' && $in['opening_balance'] !== null;
             if ($id <= 0 || $name === '') {
                 jsonResponse(['ok' => false, 'error' => 'اکاؤنٹ کا نام ضروری ہے۔'], 400);
             }
-            $db->prepare("UPDATE accounts SET name=?, type=? WHERE id=?")->execute([$name, $type, $id]);
+            $db->beginTransaction();
+            $oldStmt = $db->prepare("SELECT opening_balance FROM accounts WHERE id = ? FOR UPDATE");
+            $oldStmt->execute([$id]);
+            $oldOpening = (float)$oldStmt->fetchColumn();
+            if ($hasOpening) {
+                $newOpening = (float)$in['opening_balance'];
+                $diff = $newOpening - $oldOpening;
+                $db->prepare("UPDATE accounts SET name=?, type=?, opening_balance=?, balance = balance + ? WHERE id=?")->execute([$name, $type, $newOpening, $diff, $id]);
+            } else {
+                $db->prepare("UPDATE accounts SET name=?, type=? WHERE id=?")->execute([$name, $type, $id]);
+            }
+            $db->commit();
             jsonResponse(['ok' => true, 'message' => 'اکاؤنٹ اپڈیٹ ہو گیا!']);
         }
 
@@ -1060,6 +1251,35 @@ try {
             $id = (int)($in['id'] ?? 0);
             $db->prepare("DELETE FROM accounts WHERE id = ?")->execute([$id]);
             jsonResponse(['ok' => true, 'message' => 'اکاؤنٹ حذف ہو گیا!']);
+        }
+
+        case 'edit_account_tx': {
+            $in = getJsonInput();
+            $id = (int)($in['id'] ?? 0);
+            $newAmt = (float)($in['amount'] ?? 0);
+            $note = trim((string)($in['note'] ?? ''));
+            $txDate = !empty($in['tx_date']) ? $in['tx_date'] : date('Y-m-d');
+            if ($id <= 0 || $newAmt <= 0) {
+                jsonResponse(['ok' => false, 'error' => 'درست رقم درج کریں۔'], 400);
+            }
+
+            $db->beginTransaction();
+            $st = $db->prepare("SELECT * FROM account_transactions WHERE id = ? FOR UPDATE");
+            $st->execute([$id]);
+            $old = $st->fetch();
+            if (!$old) {
+                $db->rollBack();
+                jsonResponse(['ok' => false, 'error' => 'اکاؤنٹ اندراج نہیں ملا۔'], 404);
+            }
+
+            $oldSigned = $old['tx_type'] === 'in' ? (float)$old['amount'] : -(float)$old['amount'];
+            $newSigned = $old['tx_type'] === 'in' ? $newAmt : -$newAmt;
+            $delta = $newSigned - $oldSigned;
+
+            $db->prepare("UPDATE accounts SET balance = balance + ? WHERE id = ?")->execute([$delta, $old['account_id']]);
+            $db->prepare("UPDATE account_transactions SET amount=?, note=?, tx_date=? WHERE id=?")->execute([$newAmt, $note, $txDate, $id]);
+            $db->commit();
+            jsonResponse(['ok' => true, 'message' => 'اکاؤنٹ اندراج اپڈیٹ ہو گیا!']);
         }
 
         case 'delete_account_tx': {
@@ -1076,6 +1296,80 @@ try {
             }
             $db->commit();
             jsonResponse(['ok' => true, 'message' => 'اکاؤنٹ اندراج حذف ہو گیا!']);
+        }
+
+        case 'adjust_balance': {
+            $in = getJsonInput();
+            $entityType = $in['entity_type'] ?? '';
+            $entityId = (int)($in['entity_id'] ?? 0);
+            $newBalance = (float)($in['new_balance'] ?? 0);
+            $field = ($in['field_name'] ?? 'balance') === 'peshgi_balance' ? 'peshgi_balance' : (($in['field_name'] ?? '') === 'earned_balance' ? 'earned_balance' : 'balance');
+            $note = trim((string)($in['note'] ?? 'بیلنس ایڈجسٹمنٹ'));
+            $adjDate = !empty($in['adj_date']) ? $in['adj_date'] : date('Y-m-d');
+
+            if ($entityId <= 0 || !in_array($entityType, ['account', 'customer', 'worker'], true) || $newBalance < 0) {
+                jsonResponse(['ok' => false, 'error' => 'درست تفصیل اور بیلنس درج کریں۔'], 400);
+            }
+
+            $db->beginTransaction();
+            if ($entityType === 'account') {
+                $st = $db->prepare("SELECT balance FROM accounts WHERE id = ? FOR UPDATE");
+                $st->execute([$entityId]);
+                $old = $st->fetchColumn();
+                if ($old === false) {
+                    $db->rollBack();
+                    jsonResponse(['ok' => false, 'error' => 'اکاؤنٹ نہیں ملا۔'], 404);
+                }
+                $old = (float)$old;
+                $diff = round($newBalance - $old, 2);
+                if ($diff != 0.0) {
+                    $db->prepare("UPDATE accounts SET balance = ? WHERE id = ?")->execute([$newBalance, $entityId]);
+                    $txType = $diff > 0 ? 'in' : 'out';
+                    $db->prepare("INSERT INTO account_transactions (account_id, tx_type, amount, note, tx_date) VALUES (?, ?, ?, ?, ?)")
+                        ->execute([$entityId, $txType, abs($diff), 'بیلنس ایڈجسٹمنٹ: ' . ($note ?: 'دستی درستگی'), $adjDate]);
+                }
+                $field = 'balance';
+            } elseif ($entityType === 'customer') {
+                $st = $db->prepare("SELECT balance FROM customers WHERE id = ? FOR UPDATE");
+                $st->execute([$entityId]);
+                $old = $st->fetchColumn();
+                if ($old === false) {
+                    $db->rollBack();
+                    jsonResponse(['ok' => false, 'error' => 'گاہک نہیں ملا۔'], 404);
+                }
+                $old = (float)$old;
+                $diff = round($newBalance - $old, 2);
+                $db->prepare("UPDATE customers SET balance = ? WHERE id = ?")->execute([$newBalance, $entityId]);
+                $field = 'balance';
+            } else {
+                if (!in_array($field, ['earned_balance', 'peshgi_balance'], true)) {
+                    $field = 'earned_balance';
+                }
+                $st = $db->prepare("SELECT $field FROM workers WHERE id = ? FOR UPDATE");
+                $st->execute([$entityId]);
+                $old = $st->fetchColumn();
+                if ($old === false) {
+                    $db->rollBack();
+                    jsonResponse(['ok' => false, 'error' => 'مزدور نہیں ملا۔'], 404);
+                }
+                $old = (float)$old;
+                $diff = round($newBalance - $old, 2);
+                $db->prepare("UPDATE workers SET $field = ? WHERE id = ?")->execute([$newBalance, $entityId]);
+                if ($diff != 0.0) {
+                    $txNote = 'بیلنس ایڈجسٹمنٹ (' . ($field === 'peshgi_balance' ? 'پیشگی' : 'کمائی') . '): ' . ($note ?: 'دستی درستگی');
+                    $txType = $field === 'peshgi_balance' ? 'peshgi' : 'work';
+                    if ($diff > 0) {
+                        $db->prepare("INSERT INTO worker_transactions (worker_id, tx_type, quantity, amount, note, tx_date) VALUES (?, ?, 0, ?, ?, ?)")
+                            ->execute([$entityId, $txType, $diff, $txNote, $adjDate]);
+                    }
+                }
+            }
+
+            $db->prepare("INSERT INTO balance_adjustments (entity_type, entity_id, field_name, old_balance, new_balance, diff, note, adj_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+                ->execute([$entityType, $entityId, $field, $old, $newBalance, $diff, $note, $adjDate]);
+
+            $db->commit();
+            jsonResponse(['ok' => true, 'message' => 'بیلنس کامیابی سے ایڈجسٹ ہو گیا!']);
         }
 
         case 'update_settings': {

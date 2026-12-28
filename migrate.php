@@ -232,6 +232,23 @@ function runMigrations(PDO $pdo): void {
             $fix->execute(['بینک اکاؤنٹ', 2]);
             $fix->execute(['جاز کیش / ایزی پیسہ', 3]);
         },
+
+        '004_balance_adjustments' => function (PDO $db): void {
+            $db->exec("
+                CREATE TABLE IF NOT EXISTS `balance_adjustments` (
+                    `id` INT AUTO_INCREMENT PRIMARY KEY,
+                    `entity_type` ENUM('account','customer','worker') NOT NULL,
+                    `entity_id` INT NOT NULL,
+                    `field_name` VARCHAR(40) NOT NULL DEFAULT 'balance',
+                    `old_balance` DECIMAL(14,2) NOT NULL,
+                    `new_balance` DECIMAL(14,2) NOT NULL,
+                    `diff` DECIMAL(14,2) NOT NULL,
+                    `note` VARCHAR(255) DEFAULT '',
+                    `adj_date` DATE NOT NULL,
+                    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+            ");
+        },
     ];
 
     $insMig = $pdo->prepare("INSERT INTO migrations (migration) VALUES (?)");
